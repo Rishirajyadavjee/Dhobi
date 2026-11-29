@@ -35,6 +35,10 @@ const orderSchema = new mongoose.Schema({
     lat: { type: Number, default: null },
     lng: { type: Number, default: null }
   },
+  delivery_coordinates: {
+    lat: { type: Number, default: null },
+    lng: { type: Number, default: null }
+  },
   assigned_at: { type: Date, default: null },
   acceptance_deadline: { type: Date, default: null },
   assignment_status: {

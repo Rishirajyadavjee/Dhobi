@@ -4,12 +4,13 @@ import {
   Printer,
   FileSpreadsheet,
   FileText,
-  Filter,
   RefreshCw,
   Search,
   Package,
   DollarSign,
-  RotateCcw
+  RotateCcw,
+  Calendar,
+  X
 } from 'lucide-react';
 import axios from 'axios';
 
@@ -61,19 +62,61 @@ export default function AdminReportsSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Filter States
-  const [datePreset, setDatePreset] = useState<'all' | 'today' | 'last7' | 'last30' | 'custom'>('all');
+  // Date Filter States
+  const [datePreset, setDatePreset] = useState<'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'this_month' | 'custom'>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+
+  // Category Filters
   const [statusFilter, setStatusFilter] = useState('all');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [reassignedOnly, setReassignedOnly] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
 
+  // Format a Date to YYYY-MM-DD string
+  const formatYMD = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  // Quick Preset Selection Helper
+  const applyPreset = (preset: 'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'this_month') => {
+    setDatePreset(preset);
+    const now = new Date();
+
+    if (preset === 'all') {
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'today') {
+      const today = formatYMD(now);
+      setDateFrom(today);
+      setDateTo(today);
+    } else if (preset === 'yesterday') {
+      const yest = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const yestStr = formatYMD(yest);
+      setDateFrom(yestStr);
+      setDateTo(yestStr);
+    } else if (preset === 'last7') {
+      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      setDateFrom(formatYMD(sevenDaysAgo));
+      setDateTo(formatYMD(now));
+    } else if (preset === 'last30') {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      setDateFrom(formatYMD(thirtyDaysAgo));
+      setDateTo(formatYMD(now));
+    } else if (preset === 'this_month') {
+      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+      setDateFrom(formatYMD(firstDay));
+      setDateTo(formatYMD(now));
+    }
+  };
+
   useEffect(() => {
     fetchReportData();
-  }, [datePreset, statusFilter, serviceFilter, paymentFilter, reassignedOnly]);
+  }, [datePreset, dateFrom, dateTo, statusFilter, serviceFilter, paymentFilter, reassignedOnly]);
 
   const fetchReportData = async () => {
     try {
@@ -83,10 +126,8 @@ export default function AdminReportsSection() {
 
       const params = new URLSearchParams();
       params.append('date_preset', datePreset);
-      if (datePreset === 'custom') {
-        if (dateFrom) params.append('date_from', dateFrom);
-        if (dateTo) params.append('date_to', dateTo);
-      }
+      if (dateFrom) params.append('date_from', dateFrom);
+      if (dateTo) params.append('date_to', dateTo);
       if (statusFilter !== 'all') params.append('status', statusFilter);
       if (serviceFilter !== 'all') params.append('service_type', serviceFilter);
       if (paymentFilter !== 'all') params.append('payment_status', paymentFilter);
@@ -111,6 +152,17 @@ export default function AdminReportsSection() {
     } finally {
       setLoading(false);
     }
+  };
+
+  // Helper: compute clean slug for downloads
+  const getDateSlug = () => {
+    if (dateFrom && dateTo) {
+      return `${dateFrom}_to_${dateTo}`;
+    }
+    if (dateFrom) return `from_${dateFrom}`;
+    if (dateTo) return `until_${dateTo}`;
+    if (datePreset !== 'all') return datePreset;
+    return 'all-time';
   };
 
   // Helper: Trigger browser download for text/csv or text/json files
@@ -179,8 +231,7 @@ export default function AdminReportsSection() {
     ].join(','));
 
     const csvContent = [headers.join(','), ...rows].join('\r\n');
-    const dateStr = new Date().toISOString().split('T')[0];
-    triggerBrowserDownload(csvContent, `dhobi-orders-report-${dateStr}.csv`, 'text/csv;charset=utf-8;');
+    triggerBrowserDownload(csvContent, `dhobi-orders-report-${getDateSlug()}.csv`, 'text/csv;charset=utf-8;');
   };
 
   // 2. Download Reassignments & 5-Min Timeouts CSV Log
@@ -218,8 +269,7 @@ export default function AdminReportsSection() {
     ].join(','));
 
     const csvContent = [headers.join(','), ...rows].join('\r\n');
-    const dateStr = new Date().toISOString().split('T')[0];
-    triggerBrowserDownload(csvContent, `dhobi-reassignments-and-timeouts-log-${dateStr}.csv`, 'text/csv;charset=utf-8;');
+    triggerBrowserDownload(csvContent, `dhobi-reassignments-and-timeouts-log-${getDateSlug()}.csv`, 'text/csv;charset=utf-8;');
   };
 
   // 3. Download Financial / Turnover CSV Ledger
@@ -255,20 +305,20 @@ export default function AdminReportsSection() {
     ].join(','));
 
     const csvContent = [headers.join(','), ...rows].join('\r\n');
-    const dateStr = new Date().toISOString().split('T')[0];
-    triggerBrowserDownload(csvContent, `dhobi-financial-ledger-${dateStr}.csv`, 'text/csv;charset=utf-8;');
+    triggerBrowserDownload(csvContent, `dhobi-financial-ledger-${getDateSlug()}.csv`, 'text/csv;charset=utf-8;');
   };
 
   // 4. Download Full JSON Backup
   const downloadJSONBackup = () => {
     const payload = {
       export_timestamp: new Date().toISOString(),
+      filter_date_from: dateFrom || 'all',
+      filter_date_to: dateTo || 'all',
       summary,
       total_orders: orders.length,
       orders
     };
-    const dateStr = new Date().toISOString().split('T')[0];
-    triggerBrowserDownload(JSON.stringify(payload, null, 2), `dhobi-full-export-${dateStr}.json`, 'application/json');
+    triggerBrowserDownload(JSON.stringify(payload, null, 2), `dhobi-full-export-${getDateSlug()}.json`, 'application/json');
   };
 
   // 5. Print / Save as PDF
@@ -298,7 +348,7 @@ export default function AdminReportsSection() {
       <div className="hidden print:block mb-8">
         <h1 className="text-3xl font-serif font-bold text-slate-950">Dhobi Laundry Service - Executive Report</h1>
         <p className="text-sm text-stone-600 mt-1">
-          Generated on: {new Date().toLocaleString()} • Filter Period: {datePreset.toUpperCase()}
+          Generated on: {new Date().toLocaleString()} • Date Range: {dateFrom ? `${dateFrom} to ${dateTo || 'Today'}` : 'All Time'}
         </p>
         <div className="grid grid-cols-4 gap-4 mt-4 p-4 border border-stone-300 rounded-lg text-xs">
           <div>Total Orders: <strong>{summary.total_matched_orders}</strong></div>
@@ -319,7 +369,7 @@ export default function AdminReportsSection() {
             Comprehensive Operational Reports & Data Downloads
           </h2>
           <p className="text-stone-500 text-xs mt-0.5">
-            Query and download tailored reports for orders, financial turnovers, 5-minute timeout shifts, and partner handoffs.
+            Select any customized date range, inspect real-time metrics, and export data in CSV, PDF, or JSON.
           </p>
         </div>
 
@@ -329,10 +379,10 @@ export default function AdminReportsSection() {
             onClick={downloadOrdersCSV}
             disabled={orders.length === 0}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-soft transition disabled:opacity-50"
-            title="Download Master Orders CSV"
+            title={`Download Orders CSV (${orders.length} records)`}
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Orders CSV</span>
+            <span>Orders CSV ({orders.length})</span>
           </button>
 
           <button
@@ -342,7 +392,7 @@ export default function AdminReportsSection() {
             title="Download Shift & Timeout Log CSV"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Handoffs Log CSV</span>
+            <span>Handoffs Log ({summary.total_reassignments})</span>
           </button>
 
           <button
@@ -367,7 +417,7 @@ export default function AdminReportsSection() {
           <button
             onClick={downloadJSONBackup}
             disabled={orders.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-stone-200 bg-white hover:bg-stone-100 text-stone-600 text-xs font-medium transition"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-stone-200 bg-white hover:bg-stone-100 text-stone-600 text-xs font-medium transition"
             title="Download JSON Export"
           >
             <FileText className="w-3.5 h-3.5" />
@@ -382,34 +432,96 @@ export default function AdminReportsSection() {
         </div>
       )}
 
-      {/* Interactive Filters Panel */}
-      <div className="bg-white rounded-3xl p-6 border border-stone-200/90 shadow-soft space-y-4 print:hidden">
-        <div className="flex items-center gap-2 pb-2 border-b border-stone-100">
-          <Filter className="w-4 h-4 text-stone-500" />
-          <h3 className="font-serif text-lg font-bold text-slate-900">Custom Report Query Filters</h3>
+      {/* Date Range Customization & Filters Panel */}
+      <div className="bg-white rounded-3xl p-6 border border-stone-200/90 shadow-soft space-y-5 print:hidden">
+        
+        {/* Date Presets Row */}
+        <div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-emerald-600" />
+              <span className="font-serif text-sm font-bold text-slate-900">Custom Date Range Selection</span>
+            </div>
+            
+            {/* Active Range Pill */}
+            {(dateFrom || dateTo) && (
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                <span>Selected: <strong>{dateFrom || 'Earliest'}</strong> ➔ <strong>{dateTo || 'Latest'}</strong></span>
+                <button
+                  onClick={() => applyPreset('all')}
+                  className="p-0.5 rounded-full hover:bg-emerald-200 text-emerald-700"
+                  title="Clear Date Range"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {[
+              { id: 'all', label: 'All Historical Time' },
+              { id: 'today', label: 'Today' },
+              { id: 'yesterday', label: 'Yesterday' },
+              { id: 'last7', label: 'Past 7 Days' },
+              { id: 'last30', label: 'Past 30 Days' },
+              { id: 'this_month', label: 'This Month' }
+            ].map(p => (
+              <button
+                key={p.id}
+                onClick={() => applyPreset(p.id as any)}
+                className={`px-3 py-1.5 rounded-full font-medium transition ${
+                  datePreset === p.id && !dateFrom && !dateTo && p.id === 'all'
+                    ? 'bg-slate-900 text-white font-bold shadow-xs'
+                    : datePreset === p.id
+                    ? 'bg-slate-900 text-white font-bold shadow-xs'
+                    : 'bg-stone-100 hover:bg-stone-200 text-stone-700'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        {/* Date Inputs & Secondary Filters Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs pt-3 border-t border-stone-100">
           
-          {/* Date Presets */}
+          {/* Start Date */}
           <div>
-            <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Time Horizon</label>
-            <select
-              value={datePreset}
-              onChange={(e) => setDatePreset(e.target.value as any)}
+            <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">
+              Start Date (From)
+            </label>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setDatePreset('custom');
+              }}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-medium focus:ring-1 focus:ring-slate-900 focus:outline-none"
-            >
-              <option value="all">All Historical Time</option>
-              <option value="today">Today Only</option>
-              <option value="last7">Past 7 Days</option>
-              <option value="last30">Past 30 Days</option>
-              <option value="custom">Custom Date Range...</option>
-            </select>
+            />
+          </div>
+
+          {/* End Date */}
+          <div>
+            <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">
+              End Date (To)
+            </label>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setDatePreset('custom');
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-medium focus:ring-1 focus:ring-slate-900 focus:outline-none"
+            />
           </div>
 
           {/* Status Filter */}
           <div>
-            <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Order Status</label>
+            <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Order Status</label>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
@@ -428,7 +540,7 @@ export default function AdminReportsSection() {
 
           {/* Service Type Filter */}
           <div>
-            <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Service Type</label>
+            <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Service Type</label>
             <select
               value={serviceFilter}
               onChange={(e) => setServiceFilter(e.target.value)}
@@ -444,7 +556,7 @@ export default function AdminReportsSection() {
 
           {/* Payment Status Filter */}
           <div>
-            <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Payment Status</label>
+            <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Payment Status</label>
             <select
               value={paymentFilter}
               onChange={(e) => setPaymentFilter(e.target.value)}
@@ -458,7 +570,7 @@ export default function AdminReportsSection() {
           </div>
 
           {/* Reassigned Filter Checkbox */}
-          <div className="flex flex-col justify-end pb-1">
+          <div className="flex flex-col justify-end pb-1.5">
             <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-stone-700">
               <input
                 type="checkbox"
@@ -466,41 +578,11 @@ export default function AdminReportsSection() {
                 onChange={(e) => setReassignedOnly(e.target.checked)}
                 className="w-4 h-4 rounded text-slate-900 focus:ring-slate-900 border-stone-300"
               />
-              <span>Only Shifted / Reassigned</span>
+              <span>Only Shifted Orders</span>
             </label>
           </div>
 
         </div>
-
-        {/* Custom Date Pickers */}
-        {datePreset === 'custom' && (
-          <div className="flex flex-wrap items-center gap-3 pt-2 text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className="text-stone-500 font-medium">From:</span>
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-stone-300 bg-white text-xs"
-              />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-stone-500 font-medium">To:</span>
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-stone-300 bg-white text-xs"
-              />
-            </div>
-            <button
-              onClick={fetchReportData}
-              className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white font-bold text-xs"
-            >
-              Apply Dates
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Aggregate Report Summary Cards */}
@@ -563,13 +645,13 @@ export default function AdminReportsSection() {
         {loading ? (
           <div className="py-16 text-center text-stone-400">
             <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-slate-800" />
-            <p className="text-xs font-semibold">Compiling filtered operational records...</p>
+            <p className="text-xs font-semibold">Compiling filtered operational records for selected date range...</p>
           </div>
         ) : filteredOrders.length === 0 ? (
           <div className="py-16 text-center text-stone-500">
             <Package className="w-8 h-8 text-stone-300 mx-auto mb-2" />
-            <p className="font-bold text-sm">No orders matching your criteria.</p>
-            <p className="text-xs text-stone-400 mt-1">Try resetting the filters or choosing another time horizon.</p>
+            <p className="font-bold text-sm">No orders matching the selected date range and criteria.</p>
+            <p className="text-xs text-stone-400 mt-1">Try broadening the date range or choosing another time horizon.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -668,4 +750,3 @@ export default function AdminReportsSection() {
     </div>
   );
 }
-

@@ -5,7 +5,9 @@ import {
   calculateDistanceKm,
   resolveCoordinates,
   getOrderPickupCoords,
-  getDhobiCoords
+  getOrderDeliveryCoords,
+  getDhobiCoords,
+  estimateTravelMinutes
 } from '../utils/geoUtils.js';
 
 // Pricing configuration (per item)
@@ -155,9 +157,13 @@ export const getOrders = async (req, res) => {
 
     const formatted = orders.map(o => {
       const pickupCoords = getOrderPickupCoords(o);
+      const deliveryCoords = getOrderDeliveryCoords(o);
+      const pickupToDropKm = calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, deliveryCoords.lat, deliveryCoords.lng);
+
       let dhobiDistanceKm = null;
+      let dhobiCoords = null;
       if (o.dhobi_id) {
-        const dhobiCoords = getDhobiCoords(o.dhobi_id);
+        dhobiCoords = getDhobiCoords(o.dhobi_id);
         dhobiDistanceKm = calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, dhobiCoords.lat, dhobiCoords.lng);
       }
 
@@ -176,7 +182,12 @@ export const getOrders = async (req, res) => {
         customer_phone: o.user_id?.phone || null,
         dhobi_name: o.dhobi_id?.name || null,
         dhobi_phone: o.dhobi_id?.phone || null,
+        pickup_coordinates: pickupCoords,
+        delivery_coordinates: deliveryCoords,
+        dhobi_coordinates: dhobiCoords,
         dhobi_distance_km: dhobiDistanceKm,
+        pickup_to_drop_km: pickupToDropKm,
+        estimated_eta_mins: dhobiDistanceKm != null ? estimateTravelMinutes(dhobiDistanceKm) : null,
         created_at: o.createdAt,
         reassignment_count: (o.reassignment_history || []).length,
         remaining_acceptance_seconds: remainingSeconds,
@@ -200,17 +211,37 @@ export const getUserOrders = async (req, res) => {
 
     const orders = await Order.find({ user_id: req.user.id })
       .sort({ createdAt: -1 })
-      .populate('dhobi_id', 'name phone')
+      .populate('dhobi_id', 'name phone dhobiProfile address location')
       .lean();
 
     res.json({
       success: true,
-      data: orders.map(o => ({
-        ...o,
-        id: o._id,
-        dhobi_name: o.dhobi_id?.name || null,
-        created_at: o.createdAt
-      }))
+      data: orders.map(o => {
+        const pickupCoords = getOrderPickupCoords(o);
+        const deliveryCoords = getOrderDeliveryCoords(o);
+        const pickupToDropKm = calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, deliveryCoords.lat, deliveryCoords.lng);
+
+        let dhobiDistanceKm = null;
+        let dhobiCoords = null;
+        if (o.dhobi_id) {
+          dhobiCoords = getDhobiCoords(o.dhobi_id);
+          dhobiDistanceKm = calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, dhobiCoords.lat, dhobiCoords.lng);
+        }
+
+        return {
+          ...o,
+          id: o._id,
+          dhobi_name: o.dhobi_id?.name || null,
+          dhobi_phone: o.dhobi_id?.phone || null,
+          pickup_coordinates: pickupCoords,
+          delivery_coordinates: deliveryCoords,
+          dhobi_coordinates: dhobiCoords,
+          dhobi_distance_km: dhobiDistanceKm,
+          pickup_to_drop_km: pickupToDropKm,
+          estimated_eta_mins: dhobiDistanceKm != null ? estimateTravelMinutes(dhobiDistanceKm) : null,
+          created_at: o.createdAt
+        };
+      })
     });
   } catch (error) {
     console.error('Get user orders error:', error);
@@ -225,16 +256,22 @@ export const getDhobiOrders = async (req, res) => {
   try {
     await processExpiredPendingAssignments();
 
-    const orders = await Order.find({ dhobi_id: req.user.id })
-      .sort({ createdAt: -1 })
-      .populate('user_id', 'name phone address')
-      .populate('reassignment_history.from_dhobi_id', 'name')
-      .lean();
+    const [orders, dhobiUser] = await Promise.all([
+      Order.find({ dhobi_id: req.user.id })
+        .sort({ createdAt: -1 })
+        .populate('user_id', 'name phone address')
+        .populate('reassignment_history.from_dhobi_id', 'name')
+        .lean(),
+      User.findById(req.user.id).lean()
+    ]);
+
+    const dhobiCoords = dhobiUser ? getDhobiCoords(dhobiUser) : resolveCoordinates('');
 
     const formatted = orders.map(o => {
       const pickupCoords = getOrderPickupCoords(o);
-      const dhobiCoords = resolveCoordinates(req.user.address || req.user.dhobiProfile?.service_area || '');
+      const deliveryCoords = getOrderDeliveryCoords(o);
       const distanceKm = calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, dhobiCoords.lat, dhobiCoords.lng);
+      const pickupToDropKm = calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, deliveryCoords.lat, deliveryCoords.lng);
 
       let remainingSeconds = 0;
       if (o.assignment_status === 'pending_acceptance' && o.acceptance_deadline) {
@@ -248,14 +285,19 @@ export const getDhobiOrders = async (req, res) => {
         customer_name: o.user_id?.name || null,
         customer_phone: o.user_id?.phone || null,
         customer_address: o.user_id?.address || o.pickup_address,
+        pickup_coordinates: pickupCoords,
+        delivery_coordinates: deliveryCoords,
+        dhobi_coordinates: dhobiCoords,
         distance_km: distanceKm,
+        pickup_to_drop_km: pickupToDropKm,
+        estimated_eta_mins: estimateTravelMinutes(distanceKm),
         created_at: o.createdAt,
         remaining_acceptance_seconds: remainingSeconds,
         is_acceptance_expired: o.assignment_status === 'pending_acceptance' && remainingSeconds === 0
       };
     });
 
-    res.json({ success: true, data: formatted });
+    res.json({ success: true, data: formatted, dhobi_location: dhobiCoords });
   } catch (error) {
     console.error('Get dhobi orders error:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch assigned orders', error: error.message });
@@ -291,7 +333,9 @@ export const getDhobisWithDistance = async (req, res) => {
         service_area: d.dhobiProfile?.service_area || 'Standard Zone',
         rating: d.dhobiProfile?.rating || 4.5,
         availability_status: d.dhobiProfile?.availability_status || 'available',
+        location: coords,
         distance_km: distanceKm,
+        estimated_eta_mins: estimateTravelMinutes(distanceKm),
         is_current: String(order.dhobi_id) === String(d._id),
         is_declined: declinedSet.has(String(d._id))
       };
@@ -305,7 +349,9 @@ export const getDhobisWithDistance = async (req, res) => {
       data: {
         order_number: order.order_number,
         pickup_address: order.pickup_address,
+        delivery_address: order.delivery_address,
         pickup_coordinates: orderCoords,
+        delivery_coordinates: getOrderDeliveryCoords(order),
         dhobis: result
       }
     });
@@ -520,21 +566,35 @@ export const getAdminReports = async (req, res) => {
 
     const filter = {};
 
-    // Date filtering
-    const now = new Date();
-    if (date_preset === 'today') {
-      const startOfDay = new Date(now.setHours(0, 0, 0, 0));
+    // Date filtering (direct date range takes priority)
+    if (date_from || date_to) {
+      filter.createdAt = {};
+      if (date_from) {
+        const fromDate = new Date(date_from);
+        fromDate.setHours(0, 0, 0, 0);
+        filter.createdAt.$gte = fromDate;
+      }
+      if (date_to) {
+        const toDate = new Date(date_to);
+        toDate.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = toDate;
+      }
+    } else if (date_preset === 'today') {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
       filter.createdAt = { $gte: startOfDay };
     } else if (date_preset === 'last7') {
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      sevenDaysAgo.setHours(0, 0, 0, 0);
       filter.createdAt = { $gte: sevenDaysAgo };
     } else if (date_preset === 'last30') {
       const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      thirtyDaysAgo.setHours(0, 0, 0, 0);
       filter.createdAt = { $gte: thirtyDaysAgo };
-    } else if (date_preset === 'custom' && (date_from || date_to)) {
-      filter.createdAt = {};
-      if (date_from) filter.createdAt.$gte = new Date(date_from);
-      if (date_to) filter.createdAt.$lte = new Date(new Date(date_to).setHours(23, 59, 59, 999));
+    } else if (date_preset === 'this_month') {
+      const now = new Date();
+      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      filter.createdAt = { $gte: startOfMonth };
     }
 
     if (status && status !== 'all') {
@@ -629,12 +689,37 @@ export const getAdminReports = async (req, res) => {
  */
 export const createOrder = async (req, res) => {
   try {
-    const { service_type, pickup_address, delivery_address, pickup_date, total_items, notes } = req.body;
+    const {
+      service_type,
+      pickup_address,
+      delivery_address,
+      pickup_date,
+      total_items,
+      notes,
+      pickup_coordinates: reqPickupCoords,
+      delivery_coordinates: reqDeliveryCoords
+    } = req.body;
 
     if (!service_type || !pickup_address || !delivery_address || !pickup_date || !total_items) {
       return res.status(400).json({
         success: false,
         message: 'Missing required fields: service_type, pickup_address, delivery_address, pickup_date, total_items'
+      });
+    }
+
+    const parsedPickupDate = new Date(pickup_date);
+    if (isNaN(parsedPickupDate.getTime())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a valid pickup date and time.'
+      });
+    }
+
+    // Only today and future dates are accepted (with a 2-minute buffer for form submission time)
+    if (parsedPickupDate.getTime() < Date.now() - 2 * 60 * 1000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Pickup date cannot be in the past. Only today and future dates/times are accepted.'
       });
     }
 
@@ -648,7 +733,8 @@ export const createOrder = async (req, res) => {
     const pricePerItem = SERVICE_PRICING[service_type];
     const calculatedAmount = pricePerItem * total_items;
     const order_number = `ORD-${Date.now()}`;
-    const pickup_coordinates = resolveCoordinates(pickup_address);
+    const pickup_coordinates = resolveCoordinates(pickup_address, reqPickupCoords);
+    const delivery_coordinates = resolveCoordinates(delivery_address, reqDeliveryCoords);
 
     const order = await Order.create({
       user_id: req.user.id,
@@ -657,6 +743,7 @@ export const createOrder = async (req, res) => {
       pickup_address,
       delivery_address,
       pickup_coordinates,
+      delivery_coordinates,
       pickup_date,
       total_items,
       total_amount: calculatedAmount,
@@ -1102,5 +1189,52 @@ export const getAdminStats = async (req, res) => {
   } catch (error) {
     console.error('Get admin stats error:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch statistics', error: error.message });
+  }
+};
+
+/**
+ * Dhobi: Update GPS workshop/base location
+ */
+export const updateDhobiLocation = async (req, res) => {
+  try {
+    const { lat, lng, service_area, address } = req.body;
+
+    if (typeof lat !== 'number' || typeof lng !== 'number') {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid numeric lat and lng coordinates are required.'
+      });
+    }
+
+    const updateFields = {
+      'location.lat': lat,
+      'location.lng': lng,
+      'dhobiProfile.location.lat': lat,
+      'dhobiProfile.location.lng': lng
+    };
+    if (service_area) updateFields['dhobiProfile.service_area'] = service_area;
+    if (address) updateFields['address'] = address;
+
+    const updated = await User.findByIdAndUpdate(
+      req.user.id,
+      { $set: updateFields },
+      { new: true }
+    ).select('name email address dhobiProfile location');
+
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'Dhobi account not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Workshop GPS location updated! Shortest-distance dispatch will now use your exact coordinates.',
+      data: {
+        location: { lat, lng },
+        service_area: updated.dhobiProfile?.service_area
+      }
+    });
+  } catch (error) {
+    console.error('Update dhobi location error:', error);
+    res.status(500).json({ success: false, message: 'Failed to update location', error: error.message });
   }
 };

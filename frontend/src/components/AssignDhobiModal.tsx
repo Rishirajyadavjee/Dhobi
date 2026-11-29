@@ -10,6 +10,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import axios from 'axios';
+import LiveDeliveryMap from './LiveDeliveryMap';
 
 const API_URL = 'http://localhost:5000/api';
 
@@ -22,7 +23,9 @@ interface DhobiWithDistance {
   service_area: string;
   rating: number;
   availability_status: string;
+  location?: { lat: number; lng: number };
   distance_km: number;
+  estimated_eta_mins?: number;
   is_current: boolean;
   is_declined: boolean;
 }
@@ -39,6 +42,8 @@ export default function AssignDhobiModal({ order, onClose, onAssigned }: AssignD
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [selectedDhobiId, setSelectedDhobiId] = useState<string>('');
+  const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [deliveryCoords, setDeliveryCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   const orderId = order._id || order.id;
 
@@ -56,6 +61,8 @@ export default function AssignDhobiModal({ order, onClose, onAssigned }: AssignD
       });
       const list: DhobiWithDistance[] = res.data.data?.dhobis || [];
       setDhobis(list);
+      if (res.data.data?.pickup_coordinates) setPickupCoords(res.data.data.pickup_coordinates);
+      if (res.data.data?.delivery_coordinates) setDeliveryCoords(res.data.data.delivery_coordinates);
 
       // Auto-select the closest non-declined partner if available
       const availableClosest = list.find(d => !d.is_declined && d.availability_status !== 'offline');
@@ -140,6 +147,31 @@ export default function AssignDhobiModal({ order, onClose, onAssigned }: AssignD
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
+          )}
+
+          {/* Live Map of Customer Hamper & Nearby Dhobis */}
+          {pickupCoords && !loading && (
+            <LiveDeliveryMap
+              pickupCoords={pickupCoords}
+              pickupAddress={order.pickup_address}
+              deliveryCoords={deliveryCoords}
+              deliveryAddress={order.delivery_address}
+              dhobiCoords={dhobis.find(d => d.id === selectedDhobiId)?.location || null}
+              dhobiName={dhobis.find(d => d.id === selectedDhobiId)?.name}
+              distanceKm={dhobis.find(d => d.id === selectedDhobiId)?.distance_km ?? null}
+              etaMins={dhobis.find(d => d.id === selectedDhobiId)?.estimated_eta_mins ?? null}
+              candidateDhobis={dhobis
+                .filter(d => d.location)
+                .slice(0, 6)
+                .map(d => ({
+                  id: d.id,
+                  name: d.name,
+                  coords: d.location!,
+                  distance_km: d.distance_km,
+                  is_current: d.id === selectedDhobiId
+                }))}
+              heightClass="h-48"
+            />
           )}
 
           {/* Quick Auto-Assign Nearest Button */}

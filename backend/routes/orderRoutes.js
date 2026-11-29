@@ -16,7 +16,8 @@ import {
   assignDhobi,
   confirmOrder,
   dhobiAcceptOrder,
-  dhobiCancelOrder
+  dhobiCancelOrder,
+  updateDhobiLocation
 } from '../controllers/orderController.js';
 
 const router = express.Router();
@@ -37,6 +38,7 @@ router.post('/', authenticate, authorize('user'), createOrder);
 
 // Dhobi routes
 router.get('/dhobi', authenticate, authorize('dhobi'), getDhobiOrders);
+router.put('/dhobi/location', authenticate, authorize('dhobi'), updateDhobiLocation);
 router.put('/:id/status', authenticate, authorize('dhobi'), updateOrderStatus);
 router.put('/:id/confirm', authenticate, authorize('dhobi'), confirmOrder);
 router.put('/:id/accept', authenticate, authorize('dhobi'), dhobiAcceptOrder);

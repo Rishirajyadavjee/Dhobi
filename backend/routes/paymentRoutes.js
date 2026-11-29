@@ -23,6 +23,7 @@ const router = express.Router();
 
 // Create payment for order
 router.post('/user/order-payment', authenticate, createOrderPayment);
+router.post('/user/make-payment', authenticate, createOrderPayment);
 
 // Get user payment history
 router.get('/user/payment-history', authenticate, getUserPaymentHistory);

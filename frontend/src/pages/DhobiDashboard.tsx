@@ -19,10 +19,13 @@ import {
   ArrowRight,
   XCircle,
   AlertTriangle,
-  RotateCcw
+  RotateCcw,
+  Navigation
 } from 'lucide-react';
 import axios from 'axios';
 import DhobiPaymentSection from '../components/DhobiPaymentSection';
+import MapLocationPicker from '../components/MapLocationPicker';
+import LiveDeliveryMap from '../components/LiveDeliveryMap';
 
 const API_URL = 'http://localhost:5000/api';
 
@@ -55,6 +58,11 @@ interface Order {
   remaining_acceptance_seconds?: number;
   is_acceptance_expired?: boolean;
   distance_km?: number;
+  pickup_to_drop_km?: number;
+  estimated_eta_mins?: number;
+  pickup_coordinates?: { lat: number; lng: number };
+  delivery_coordinates?: { lat: number; lng: number };
+  dhobi_coordinates?: { lat: number; lng: number };
   reassignment_history?: any[];
 }
 
@@ -68,6 +76,13 @@ export default function DhobiDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [updatingOrderId, setUpdatingOrderId] = useState<string | number | null>(null);
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<Order | null>(null);
+
+  // Maps & Workshop Location State
+  const [routeMapOrder, setRouteMapOrder] = useState<Order | null>(null);
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [workshopAddress, setWorkshopAddress] = useState(user?.address || '');
+  const [workshopCoords, setWorkshopCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [savingLocation, setSavingLocation] = useState(false);
 
   // Cancellation Modal State
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
@@ -117,11 +132,42 @@ export default function DhobiDashboard() {
         headers: { Authorization: `Bearer ${token}` }
       });
       setOrders(response.data.data || []);
+      if (response.data.dhobi_location && !workshopCoords) {
+        setWorkshopCoords(response.data.dhobi_location);
+      }
     } catch (err: any) {
       console.error('Failed to load dhobi orders:', err);
       setError('Unable to load assigned schedule. Please try refreshing.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveWorkshopLocation = async () => {
+    if (!workshopCoords) {
+      setError('Please select your workshop location on the map first.');
+      return;
+    }
+    try {
+      setSavingLocation(true);
+      const token = localStorage.getItem('token');
+      const res = await axios.put(
+        `${API_URL}/orders/dhobi/location`,
+        {
+          lat: workshopCoords.lat,
+          lng: workshopCoords.lng,
+          address: workshopAddress
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setShowLocationModal(false);
+      showNotification(res.data.message || 'Workshop GPS location saved!');
+      fetchOrders();
+    } catch (err: any) {
+      console.error('Failed to save location:', err);
+      setError(err.response?.data?.message || 'Failed to save workshop location.');
+    } finally {
+      setSavingLocation(false);
     }
   };
 
@@ -335,6 +381,15 @@ export default function DhobiDashboard() {
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              onClick={() => setShowLocationModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-soft transition"
+              title="Set your Workshop GPS Location for shortest-distance auto-dispatch"
+            >
+              <MapPin className="w-3.5 h-3.5 text-amber-400" />
+              <span>Set Workshop GPS</span>
+            </button>
+
             <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               Duty Active & Available
@@ -721,15 +776,25 @@ export default function DhobiDashboard() {
                       </div>
                     </div>
 
-                    {/* Bottom Ticket Link */}
-                    <div className="flex items-center justify-between text-xs pt-1">
-                      <button
-                        onClick={() => setSelectedOrderDetails(order)}
-                        className="text-xs font-bold text-stone-700 hover:text-slate-950 inline-flex items-center gap-1 transition"
-                      >
-                        <span>View Inspection Ticket</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
+                    {/* Bottom Ticket & Route Map Links */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => setSelectedOrderDetails(order)}
+                          className="text-xs font-bold text-stone-700 hover:text-slate-950 inline-flex items-center gap-1 transition"
+                        >
+                          <span>View Inspection Ticket</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          onClick={() => setRouteMapOrder(order)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition"
+                        >
+                          <Navigation className="w-3 h-3 text-amber-600" />
+                          <span>Route & Directions</span>
+                        </button>
+                      </div>
 
                       {order.created_at && (
                         <span className="text-[11px] text-stone-400">
@@ -958,6 +1023,111 @@ export default function DhobiDashboard() {
                 className="px-5 py-2 rounded-full text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition"
               >
                 Close Ticket
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------------------------------------------- */}
+      {/* MODAL: Dhobi Workshop GPS Location Picker */}
+      {/* ---------------------------------------------------- */}
+      {showLocationModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden border border-stone-200 animate-fadeIn">
+            <div className="p-6 border-b border-stone-100 flex items-center justify-between bg-stone-50/70">
+              <div>
+                <span className="text-[10px] uppercase font-bold tracking-widest text-amber-600">
+                  Artisan Base Location
+                </span>
+                <h3 className="font-serif text-xl font-bold text-slate-900">
+                  Set Your Workshop GPS Location
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowLocationModal(false)}
+                className="p-1.5 rounded-full hover:bg-stone-200/70 text-stone-400 hover:text-stone-700 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <MapLocationPicker
+                label="Workshop / Base Location *"
+                address={workshopAddress}
+                coordinates={workshopCoords}
+                onLocationChange={(addr, coords) => {
+                  setWorkshopAddress(addr);
+                  setWorkshopCoords(coords);
+                }}
+                heightClass="h-56"
+              />
+            </div>
+
+            <div className="p-4 bg-stone-50 border-t border-stone-100 flex items-center justify-end gap-3">
+              <button
+                onClick={() => setShowLocationModal(false)}
+                className="px-4 py-2 rounded-full text-xs font-semibold text-stone-600 hover:bg-stone-200/60 transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveWorkshopLocation}
+                disabled={savingLocation || !workshopCoords}
+                className="px-5 py-2 rounded-full text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition disabled:opacity-50"
+              >
+                {savingLocation ? 'Saving GPS...' : 'Save Workshop Location'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------------------------------------------- */}
+      {/* MODAL: Live Route & Google Maps Navigation */}
+      {/* ---------------------------------------------------- */}
+      {routeMapOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden border border-stone-200 animate-fadeIn">
+            <div className="p-6 border-b border-stone-100 flex items-center justify-between bg-stone-50/70">
+              <div>
+                <span className="text-[10px] uppercase font-bold tracking-widest text-amber-600">
+                  Pickup & Drop Navigation
+                </span>
+                <h3 className="font-serif text-xl font-bold text-slate-900">
+                  Route for Hamper #{routeMapOrder.order_number}
+                </h3>
+              </div>
+              <button
+                onClick={() => setRouteMapOrder(null)}
+                className="p-1.5 rounded-full hover:bg-stone-200/70 text-stone-400 hover:text-stone-700 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <LiveDeliveryMap
+                pickupCoords={routeMapOrder.pickup_coordinates || { lat: 19.076, lng: 72.8777 }}
+                pickupAddress={routeMapOrder.pickup_address}
+                deliveryCoords={routeMapOrder.delivery_coordinates}
+                deliveryAddress={routeMapOrder.delivery_address}
+                dhobiCoords={routeMapOrder.dhobi_coordinates || workshopCoords}
+                dhobiName={user?.name || 'Your Workshop'}
+                distanceKm={routeMapOrder.distance_km}
+                pickupToDropKm={routeMapOrder.pickup_to_drop_km}
+                etaMins={routeMapOrder.estimated_eta_mins}
+                heightClass="h-72"
+              />
+            </div>
+
+            <div className="p-4 bg-stone-50 border-t border-stone-100 text-right">
+              <button
+                onClick={() => setRouteMapOrder(null)}
+                className="px-5 py-2 rounded-full text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition"
+              >
+                Close Route
               </button>
             </div>
           </div>

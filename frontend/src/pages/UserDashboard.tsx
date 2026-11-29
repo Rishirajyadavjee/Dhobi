@@ -13,10 +13,13 @@ import {
   Sparkles,
   ShoppingBag,
   CreditCard,
-  ChevronRight
+  ChevronRight,
+  Navigation
 } from 'lucide-react';
 import axios from 'axios';
 import UserPaymentSection from '../components/UserPaymentSection';
+import MapLocationPicker from '../components/MapLocationPicker';
+import LiveDeliveryMap from '../components/LiveDeliveryMap';
 
 const API_URL = 'http://localhost:5000/api';
 
@@ -33,10 +36,17 @@ interface OrderStats {
   totalSpent: number;
 }
 
+interface Coordinates {
+  lat: number;
+  lng: number;
+}
+
 interface NewOrder {
   service_type: string;
   pickup_address: string;
   delivery_address: string;
+  pickup_coordinates: Coordinates | null;
+  delivery_coordinates: Coordinates | null;
   pickup_date: string;
   total_items: number;
   notes: string;
@@ -53,11 +63,15 @@ export default function UserDashboard() {
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [orderSuccessMessage, setOrderSuccessMessage] = useState('');
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<any | null>(null);
+  const [trackingOrder, setTrackingOrder] = useState<any | null>(null);
+  const [sameAsPickup, setSameAsPickup] = useState(true);
 
   const [newOrder, setNewOrder] = useState<NewOrder>({
     service_type: 'wash',
     pickup_address: user?.address || '',
     delivery_address: user?.address || '',
+    pickup_coordinates: null,
+    delivery_coordinates: null,
     pickup_date: '',
     total_items: 2,
     notes: ''
@@ -92,6 +106,16 @@ export default function UserDashboard() {
     }
   };
 
+  const getMinPickupDateTime = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    const hours = String(now.getHours()).padStart(2, '0');
+    const minutes = String(now.getMinutes()).padStart(2, '0');
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  };
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -107,8 +131,8 @@ export default function UserDashboard() {
     }
 
     const pickupDateTime = new Date(newOrder.pickup_date).getTime();
-    if (pickupDateTime <= Date.now()) {
-      setError('Pickup time must be scheduled for a future time slot.');
+    if (pickupDateTime < Date.now() - 60000) {
+      setError('Pickup date and time cannot be in the past. Only today and future dates are accepted.');
       return;
     }
 
@@ -116,7 +140,16 @@ export default function UserDashboard() {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await axios.post(`${API_URL}/orders`, newOrder, {
+      const payload = {
+        ...newOrder,
+        delivery_address: sameAsPickup || !newOrder.delivery_address.trim()
+          ? newOrder.pickup_address
+          : newOrder.delivery_address,
+        delivery_coordinates: sameAsPickup || !newOrder.delivery_coordinates
+          ? newOrder.pickup_coordinates
+          : newOrder.delivery_coordinates
+      };
+      const response = await axios.post(`${API_URL}/orders`, payload, {
         headers: { Authorization: `Bearer ${token}` }
       });
 
@@ -128,10 +161,13 @@ export default function UserDashboard() {
           service_type: 'wash',
           pickup_address: user?.address || '',
           delivery_address: user?.address || '',
+          pickup_coordinates: null,
+          delivery_coordinates: null,
           pickup_date: '',
           total_items: 2,
           notes: ''
         });
+        setSameAsPickup(true);
         fetchData();
       }
     } catch (err: any) {
@@ -383,23 +419,40 @@ export default function UserDashboard() {
                         <span className="line-clamp-1">{order.pickup_address}</span>
                       </div>
                       {order.dhobi_name && (
-                        <div className="flex items-center gap-2 text-emerald-700 bg-emerald-50/70 p-2 rounded-xl border border-emerald-100">
-                          <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span>Assigned Master Care: <strong>{order.dhobi_name}</strong></span>
+                        <div className="flex items-center justify-between gap-2 text-emerald-700 bg-emerald-50/70 p-2 rounded-xl border border-emerald-100">
+                          <div className="flex items-center gap-2">
+                            <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Master Care: <strong>{order.dhobi_name}</strong></span>
+                          </div>
+                          {order.dhobi_distance_km != null && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
+                              {order.dhobi_distance_km} km • ~{order.estimated_eta_mins}m
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
                   </div>
 
                   {/* Card Bottom Actions */}
-                  <div className="pt-5 border-t border-stone-100 mt-5 flex items-center justify-between">
-                    <button
-                      onClick={() => setSelectedOrderDetails(order)}
-                      className="text-xs font-bold text-slate-900 hover:text-stone-600 inline-flex items-center gap-1 transition"
-                    >
-                      <span>View Care Ticket</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
+                  <div className="pt-5 border-t border-stone-100 mt-5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => setSelectedOrderDetails(order)}
+                        className="text-xs font-bold text-slate-900 hover:text-stone-600 inline-flex items-center gap-1 transition"
+                      >
+                        <span>View Care Ticket</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        onClick={() => setTrackingOrder(order)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition"
+                      >
+                        <Navigation className="w-3 h-3 text-amber-600" />
+                        <span>Track Map</span>
+                      </button>
+                    </div>
 
                     {['pending', 'confirmed'].includes(status) && (
                       <button
@@ -495,33 +548,47 @@ export default function UserDashboard() {
                 </div>
               </div>
 
-              {/* Pickup Address */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">
-                  Pickup Address *
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={newOrder.pickup_address}
-                  onChange={(e) => setNewOrder({ ...newOrder, pickup_address: e.target.value })}
-                  placeholder="Apartment, building, street, landmark"
-                  className="w-full px-4 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm"
-                />
-              </div>
+              {/* Pickup Location Map Picker */}
+              <MapLocationPicker
+                label="Pickup Location (Drop Pin or Search) *"
+                address={newOrder.pickup_address}
+                coordinates={newOrder.pickup_coordinates}
+                onLocationChange={(addr, coords) =>
+                  setNewOrder({
+                    ...newOrder,
+                    pickup_address: addr,
+                    pickup_coordinates: coords
+                  })
+                }
+              />
 
-              {/* Delivery Address */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">
-                  Delivery Address (Leave same for round-trip return)
+              {/* Delivery Drop Toggle & Map Picker */}
+              <div className="space-y-2">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-stone-700">
+                  <input
+                    type="checkbox"
+                    checked={sameAsPickup}
+                    onChange={(e) => setSameAsPickup(e.target.checked)}
+                    className="w-4 h-4 rounded text-slate-900 border-stone-300"
+                  />
+                  <span>Drop / Delivery address is same as Pickup address</span>
                 </label>
-                <textarea
-                  rows={2}
-                  value={newOrder.delivery_address}
-                  onChange={(e) => setNewOrder({ ...newOrder, delivery_address: e.target.value })}
-                  placeholder="Same as pickup address if blank"
-                  className="w-full px-4 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm"
-                />
+
+                {!sameAsPickup && (
+                  <MapLocationPicker
+                    label="Delivery Drop Location *"
+                    address={newOrder.delivery_address}
+                    coordinates={newOrder.delivery_coordinates}
+                    onLocationChange={(addr, coords) =>
+                      setNewOrder({
+                        ...newOrder,
+                        delivery_address: addr,
+                        delivery_coordinates: coords
+                      })
+                    }
+                    heightClass="h-40"
+                  />
+                )}
               </div>
 
               {/* Preferred Date & Time */}
@@ -532,10 +599,22 @@ export default function UserDashboard() {
                 <input
                   type="datetime-local"
                   required
+                  min={getMinPickupDateTime()}
                   value={newOrder.pickup_date}
-                  onChange={(e) => setNewOrder({ ...newOrder, pickup_date: e.target.value })}
+                  onChange={(e) => {
+                    const selected = e.target.value;
+                    if (selected && new Date(selected).getTime() < Date.now() - 60000) {
+                      setError('Pickup date cannot be in the past. Only today and future dates are accepted.');
+                    } else {
+                      setError('');
+                    }
+                    setNewOrder({ ...newOrder, pickup_date: selected });
+                  }}
                   className="w-full px-4 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm"
                 />
+                <p className="text-[11px] text-stone-500 mt-1">
+                  Only today and future dates/times are accepted. Past dates cannot be scheduled.
+                </p>
               </div>
 
               {/* Special Laundry Notes */}
@@ -637,6 +716,56 @@ export default function UserDashboard() {
                 className="px-5 py-2 rounded-full text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition"
               >
                 Close Ticket
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------------------------------------------- */}
+      {/* MODAL: Live Zomato-Style Delivery Tracking Map */}
+      {/* ---------------------------------------------------- */}
+      {trackingOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden border border-stone-200 animate-fadeIn">
+            <div className="p-6 border-b border-stone-100 flex items-center justify-between bg-stone-50/70">
+              <div>
+                <span className="text-[10px] uppercase font-bold tracking-widest text-amber-600">
+                  Live Parcel & Partner Tracking
+                </span>
+                <h3 className="font-serif text-xl font-bold text-slate-900">
+                  Hamper #{trackingOrder.order_number}
+                </h3>
+              </div>
+              <button
+                onClick={() => setTrackingOrder(null)}
+                className="p-1.5 rounded-full hover:bg-stone-200/70 text-stone-400 hover:text-stone-700 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <LiveDeliveryMap
+                pickupCoords={trackingOrder.pickup_coordinates || { lat: 19.076, lng: 72.8777 }}
+                pickupAddress={trackingOrder.pickup_address}
+                deliveryCoords={trackingOrder.delivery_coordinates}
+                deliveryAddress={trackingOrder.delivery_address}
+                dhobiCoords={trackingOrder.dhobi_coordinates}
+                dhobiName={trackingOrder.dhobi_name}
+                distanceKm={trackingOrder.dhobi_distance_km}
+                pickupToDropKm={trackingOrder.pickup_to_drop_km}
+                etaMins={trackingOrder.estimated_eta_mins}
+                heightClass="h-72"
+              />
+            </div>
+
+            <div className="p-4 bg-stone-50 border-t border-stone-100 text-right">
+              <button
+                onClick={() => setTrackingOrder(null)}
+                className="px-5 py-2 rounded-full text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition"
+              >
+                Close Map
               </button>
             </div>
           </div>

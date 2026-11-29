@@ -118,6 +118,24 @@ export function getOrderPickupCoords(order) {
 }
 
 /**
+ * Get coordinates for an Order's delivery (drop) point
+ */
+export function getOrderDeliveryCoords(order) {
+  if (order.delivery_coordinates?.lat != null && order.delivery_coordinates?.lng != null) {
+    return order.delivery_coordinates;
+  }
+  return resolveCoordinates(order.delivery_address || order.pickup_address || '');
+}
+
+/**
+ * Estimate city travel time in minutes based on distance (approx 3.2 min/km + 5 min pickup prep)
+ */
+export function estimateTravelMinutes(distanceKm) {
+  if (distanceKm == null || isNaN(distanceKm)) return 15;
+  return Math.max(5, Math.round(distanceKm * 3.2 + 4));
+}
+
+/**
  * Get coordinates for a Dhobi provider
  */
 export function getDhobiCoords(dhobi) {
