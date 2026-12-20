@@ -10,9 +10,6 @@ import { processExpiredPendingAssignments } from './controllers/orderController.
 
 dotenv.config();
 
-// Connect to MongoDB
-connectDB();
-
 const app = express();
 const PORT = process.env.PORT || 5000;
 
@@ -20,6 +17,20 @@ const PORT = process.env.PORT || 5000;
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Ensure MongoDB connection is ready before handling API requests (important for Vercel serverless)
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: 'Database connection failed',
+      error: process.env.NODE_ENV === 'development' ? err.message : undefined
+    });
+  }
+});
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -54,18 +65,25 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start background monitor for 5-minute dhobi acceptance timeouts
-// Runs every 15 seconds to automatically shift unaccepted orders to the next nearest dhobi
-setInterval(async () => {
-  try {
-    await processExpiredPendingAssignments();
-  } catch (err) {
-    console.error('Assignment timeout background monitor error:', err.message);
-  }
-}, 15000);
+// Only run background timer & listen on port when NOT in Vercel serverless runtime
+if (!process.env.VERCEL) {
+  connectDB();
 
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on port ${PORT}`);
-  console.log(`🌍 Environment: ${process.env.NODE_ENV}`);
-  console.log(`⏱️ 5-minute Auto-Reassignment Monitor active`);
-});
+  // Start background monitor for 5-minute dhobi acceptance timeouts
+  // Runs every 15 seconds to automatically shift unaccepted orders to the next nearest dhobi
+  setInterval(async () => {
+    try {
+      await processExpiredPendingAssignments();
+    } catch (err) {
+      console.error('Assignment timeout background monitor error:', err.message);
+    }
+  }, 15000);
+
+  app.listen(PORT, () => {
+    console.log(`🚀 Server running on port ${PORT}`);
+    console.log(`🌍 Environment: ${process.env.NODE_ENV}`);
+    console.log(`⏱️ 5-minute Auto-Reassignment Monitor active`);
+  });
+}
+
+export default app;

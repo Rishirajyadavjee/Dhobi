@@ -21,7 +21,7 @@ import UserPaymentSection from '../components/UserPaymentSection';
 import MapLocationPicker from '../components/MapLocationPicker';
 import LiveDeliveryMap from '../components/LiveDeliveryMap';
 
-const API_URL = 'http://localhost:5000/api';
+const API_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api');
 
 const SERVICE_RATES: Record<string, { label: string; rate: number; unit: string; desc: string }> = {
   'wash': { label: 'Daily Wash & Fold', rate: 50, unit: 'per item', desc: 'Cold plant-enzyme wash, sorted by fabric color' },

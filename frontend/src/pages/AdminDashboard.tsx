@@ -29,7 +29,7 @@ import AdminReportsSection from '../components/AdminReportsSection';
 import AssignDhobiModal from '../components/AssignDhobiModal';
 import ReassignmentHistoryModal from '../components/ReassignmentHistoryModal';
 
-const API_URL = 'http://localhost:5000/api';
+const API_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api');
 
 interface AdminStats {
   totalUsers: number;
